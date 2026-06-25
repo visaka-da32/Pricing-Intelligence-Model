@@ -1,0 +1,131 @@
+import pandas as pd
+import numpy as np
+import warnings
+import joblib
+from xgboost import XGBRegressor # Needed to unpickle the XGBoost model
+
+# Suppress warnings for cleaner output
+warnings.filterwarnings('ignore')
+
+"""
+This script handles Step 3 of the pipeline:
+1.  Load the trained models and customer data from previous steps.
+2.  Define the profit optimization function.
+3.  Run the optimization for sample customers.
+"""
+
+# --- STEP 3: PROFIT OPTIMIZATION ---
+
+def find_optimal_price(customer_id, cost_of_good, demand_models, customer_df, feature_list, current_conditions):
+    """
+    Finds the profit-maximizing price for a single customer
+    under current market conditions.
+    """
+    
+    # 1. Find the customer's segment
+    try:
+        customer_cluster = customer_df[customer_df['customer_id'] == customer_id]['cluster'].iloc[0]
+    except IndexError:
+        print(f"Error: Customer ID {customer_id} not found.")
+        return None, None
+    
+    # 2. Get the correct model for that segment
+    model = demand_models[customer_cluster]
+    
+    print(f"--- Step 3: Optimizing Price for Customer {customer_id} (Cluster {customer_cluster}) ---")
+
+    # 3. Define a range of prices to test
+    price_range = np.linspace(cost_of_good + 1, 150, 100)
+    
+    profits = []
+    
+    # 4. Simulate profit for each price
+    for price in price_range:
+        test_data_point = current_conditions.copy()
+        test_data_point['price'] = price
+        
+        test_df = pd.DataFrame([test_data_point], columns=feature_list)
+        
+        predicted_demand = model.predict(test_df)[0]
+        predicted_demand = max(0, predicted_demand)
+        
+        profit = (price - cost_of_good) * predicted_demand
+        profits.append(profit)
+        
+    # 5. Find the best price
+    max_profit = max(profits)
+    optimal_price = price_range[np.argmax(profits)]
+    
+    print(f"Optimal Price: ${optimal_price:.2f}")
+    print(f"Predicted Demand at this price: {predicted_demand:.0f} units")
+    print(f"Predicted Profit: ${max_profit:.2f}")
+    print("--------------------------------------\n")
+    
+    return optimal_price, max_profit
+
+
+# --- MAIN EXECUTION (STEP 3) ---
+
+if __name__ == "__main__":
+    
+    print("--- Running Step 3: Profit Optimization ---")
+
+    # --- Load Inputs from Step 1 & 2 ---
+    try:
+        demand_models = joblib.load("demand_models.joblib")
+        model_features = joblib.load("model_features.joblib")
+        customer_df = pd.read_csv("customer_data_segmented.csv")
+        print("Models and data loaded successfully.")
+    except FileNotFoundError:
+        print("Error: Model or data files not found.")
+        print("Please run 'step_1_segmentation.py' and 'step_2_demand_prediction.py' first.")
+        exit()
+    except Exception as e:
+        print(f"Error loading files: {e}")
+        exit()
+        
+    # --- Step 3 ---
+    PRODUCT_COST = 25.0
+    
+    market_conditions = {
+        "competitor_price_1": 65.0,
+        "day_of_week": 2, # Tuesday
+        "month": 4,       # April
+        "is_holiday": 0,  # No
+        "inventory_level": 500,
+        "ad_spend": 150
+    }
+    
+    # --- Run Optimization for different customers ---
+    
+    # Find a "Bargain Hunter"
+    try:
+        bargain_hunter_id = customer_df[customer_df['hidden_persona'] == 'BargainHunter'].iloc[0]['customer_id']
+        find_optimal_price(
+            customer_id=bargain_hunter_id,
+            cost_of_good=PRODUCT_COST,
+            demand_models=demand_models,
+            customer_df=customer_df,
+            feature_list=model_features,
+            current_conditions=market_conditions
+        )
+
+        # Find a "Loyal High Spender"
+        loyal_customer_id = customer_df[customer_df['hidden_persona'] == 'Loyal'].iloc[0]['customer_id']
+        find_optimal_price(
+            customer_id=loyal_customer_id,
+            cost_of_good=PRODUCT_COST,
+            demand_models=demand_models,
+            customer_df=customer_df,
+            feature_list=model_features,
+            current_conditions=market_conditions
+        )
+        
+        print("Notice how the optimal price is different for each customer segment!")
+        print("The 'Loyal' customer can be charged a higher price because they are less sensitive.")
+    
+    except IndexError:
+        print("\nError: Could not find 'BargainHunter' or 'Loyal' personas in the generated data.")
+        print("This can occasionally happen with random data generation. Please try running Step 1 again.")
+    except Exception as e:
+        print(f"An error occurred during optimization: {e}")

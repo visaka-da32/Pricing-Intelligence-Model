@@ -1,0 +1,159 @@
+import pandas as pd
+import numpy as np
+import warnings
+from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
+
+# Suppress warnings for cleaner output
+warnings.filterwarnings('ignore')
+
+"""
+This script handles Step 1 of the pipeline:
+1.  Generate mock customer and sales data.
+2.  Segment customers using K-Means.
+3.  Save the data for the next step.
+"""
+
+# --- STEP 0: MOCK DATA GENERATION ---
+# (Placed in Step 1 as it's the first script to run)
+
+def generate_customer_data(n_customers=500):
+    """
+    Generates a DataFrame of customer data.
+    We will create 3 "hidden" personas to see if K-Means can find them.
+    """
+    data = []
+    for i in range(n_customers):
+        if i % 3 == 0:
+            # Persona 0: "Loyal High Spenders"
+            persona = "Loyal"
+            avg_order_value = np.random.normal(loc=150, scale=30)
+            purchase_frequency = np.random.normal(loc=12, scale=3)
+            days_since_last_purchase = np.random.normal(loc=15, scale=5)
+            items_per_cart = np.random.normal(loc=5, scale=1)
+            price_sensitivity_multiplier = np.random.uniform(0.3, 0.6)
+            
+        elif i % 3 == 1:
+            # Persona 1: "Bargain Hunters"
+            persona = "BargainHunter"
+            avg_order_value = np.random.normal(loc=35, scale=10)
+            purchase_frequency = np.random.normal(loc=3, scale=1)
+            days_since_last_purchase = np.random.normal(loc=90, scale=30)
+            items_per_cart = np.random.normal(loc=1.5, scale=0.5)
+            price_sensitivity_multiplier = np.random.uniform(1.2, 1.8)
+        
+        else:
+            # Persona 2: "At-Risk Customers"
+            persona = "AtRisk"
+            avg_order_value = np.random.normal(loc=70, scale=20)
+            purchase_frequency = np.random.normal(loc=6, scale=2)
+            days_since_last_purchase = np.random.normal(loc=180, scale=40)
+            items_per_cart = np.random.normal(loc=3, scale=1)
+            price_sensitivity_multiplier = np.random.uniform(0.7, 1.0)
+
+        data.append({
+            "customer_id": i,
+            "hidden_persona": persona,
+            "average_order_value": max(10, avg_order_value),
+            "purchase_frequency": max(1, purchase_frequency),
+            "days_since_last_purchase": max(1, days_since_last_purchase),
+            "items_per_cart": max(1, items_per_cart),
+            "price_sensitivity_multiplier": price_sensitivity_multiplier
+        })
+    
+    return pd.DataFrame(data)
+
+def generate_sales_data(customer_df, n_sales=10000):
+    """
+    Generates a DataFrame of sales transactions, using the customer's
+    price sensitivity to determine demand.
+    """
+    data = []
+    
+    for _ in range(n_sales):
+        customer = customer_df.sample(1).iloc[0]
+        price = np.random.uniform(20, 100)
+        competitor_price = np.random.uniform(18, 95)
+        day_of_week = np.random.randint(0, 7)
+        month = np.random.randint(1, 13)
+        is_holiday = np.random.choice([0, 1], p=[0.95, 0.05])
+        inventory_level = np.random.randint(10, 1000)
+        ad_spend = np.random.uniform(0, 500)
+
+        # Core Demand Logic
+        base_demand = 500
+        price_effect = (price ** -customer['price_sensitivity_multiplier']) * 100
+        competitor_effect = (competitor_price - price) * 0.5
+        day_effect = 1.2 if day_of_week in [5, 6] else 0.9
+        holiday_effect = 1.5 if is_holiday == 1 else 1.0
+        ad_effect = np.log1p(ad_spend) * 2
+        noise = np.random.normal(0, 5)
+        units_sold = base_demand + price_effect + competitor_effect + day_effect + holiday_effect + ad_effect + noise
+        units_sold = max(0, int(units_sold))
+        
+        data.append({
+            "customer_id": customer['customer_id'],
+            "price": price,
+            "competitor_price_1": competitor_price,
+            "day_of_week": day_of_week,
+            "month": month,
+            "is_holiday": is_holiday,
+            "inventory_level": inventory_level,
+            "ad_spend": ad_spend,
+            "units_sold": units_sold
+        })
+        
+    return pd.DataFrame(data)
+
+
+# --- STEP 1: CUSTOMER SEGMENTATION ---
+
+def segment_customers(customer_df):
+    """
+    Uses K-Means to cluster customers based on their behavior.
+    """
+    print("--- Step 1: Segmenting Customers ---")
+    
+    cluster_features = [
+        "average_order_value",
+        "purchase_frequency",
+        "days_since_last_purchase",
+        "items_per_cart"
+    ]
+    
+    scaler = StandardScaler()
+    customer_df_scaled = scaler.fit_transform(customer_df[cluster_features])
+    
+    kmeans = KMeans(n_clusters=3, random_state=42, n_init=10)
+    customer_df['cluster'] = kmeans.fit_predict(customer_df_scaled)
+    
+    cluster_analysis = customer_df.groupby('cluster')[cluster_features].mean()
+    print("Cluster Analysis (Averages):")
+    print(cluster_analysis)
+    
+    print("\nK-Means Cluster vs. Hidden Persona:")
+    print(pd.crosstab(customer_df['cluster'], customer_df['hidden_persona']))
+    print("--------------------------------------\n")
+    
+    return customer_df
+
+# --- MAIN EXECUTION (STEP 1) ---
+
+if __name__ == "__main__":
+    
+    print("--- Running Step 1: Data Generation and Segmentation ---")
+    
+    # --- Data Generation ---
+    customer_data = generate_customer_data(n_customers=300)
+    sales_data = generate_sales_data(customer_data, n_sales=5000)
+
+    # --- Step 1 ---
+    customer_data_segmented = segment_customers(customer_data)
+    
+    # --- Save Outputs for Step 2 ---
+    try:
+        customer_data_segmented.to_csv("customer_data_segmented.csv", index=False)
+        sales_data.to_csv("sales_data.csv", index=False)
+        print("Step 1 complete. Segmented customer data and sales data saved.")
+    except Exception as e:
+        print(f"Error saving files: {e}")

@@ -1,0 +1,100 @@
+import pandas as pd
+import numpy as np
+import warnings
+import joblib
+from sklearn.model_selection import train_test_split
+from xgboost import XGBRegressor
+from sklearn.metrics import mean_squared_error
+
+# Suppress warnings for cleaner output
+warnings.filterwarnings('ignore')
+
+"""
+This script handles Step 2 of the pipeline:
+1.  Load data from Step 1.
+2.  Train a separate XGBoost model for each customer segment.
+3.  Save the trained models for the next step.
+"""
+
+# --- STEP 2: DEMAND PREDICTION PER SEGMENT ---
+
+def train_demand_models(sales_df, customer_df):
+    """
+    Trains a separate XGBoost demand prediction model for each customer cluster.
+    """
+    print("--- Step 2: Training Demand Models ---")
+    
+    all_data = sales_df.merge(customer_df[['customer_id', 'cluster']], on='customer_id')
+    
+    feature_list = [
+        "price",
+        "competitor_price_1",
+        "day_of_week",
+        "month",
+        "is_holiday",
+        "inventory_level",
+        "ad_spend"
+    ]
+    target = "units_sold"
+    
+    demand_models = {}
+
+    for cluster_id in sorted(all_data['cluster'].unique()):
+        print(f"Training model for cluster: {cluster_id}")
+        
+        cluster_data = all_data[all_data['cluster'] == cluster_id]
+        
+        X = cluster_data[feature_list]
+        y = cluster_data[target]
+        
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+        
+        model = XGBRegressor(
+            objective='reg:squarederror',
+            n_estimators=100,
+            learning_rate=0.1,
+            max_depth=5,
+            random_state=42
+        )
+        
+        model.fit(X_train, y_train)
+        
+        preds = model.predict(X_test)
+        rmse = np.sqrt(mean_squared_error(y_test, preds))
+        print(f"Model for cluster {cluster_id} RMSE: {rmse:.2f}")
+        
+        demand_models[cluster_id] = model
+        
+    print("--------------------------------------\n")
+    return demand_models, feature_list
+
+
+# --- MAIN EXECUTION (STEP 2) ---
+
+if __name__ == "__main__":
+    
+    print("--- Running Step 2: Training Demand Models ---")
+    
+    # --- Load Inputs from Step 1 ---
+    try:
+        customer_df = pd.read_csv("customer_data_segmented.csv")
+        sales_df = pd.read_csv("sales_data.csv")
+        print("Data loaded successfully.")
+    except FileNotFoundError:
+        print("Error: 'customer_data_segmented.csv' or 'sales_data.csv' not found.")
+        print("Please run 'step_1_segmentation.py' first.")
+        exit()
+    except Exception as e:
+        print(f"Error loading files: {e}")
+        exit()
+
+    # --- Step 2 ---
+    trained_models, model_features = train_demand_models(sales_df, customer_df)
+    
+    # --- Save Outputs for Step 3 ---
+    try:
+        joblib.dump(trained_models, "demand_models.joblib")
+        joblib.dump(model_features, "model_features.joblib")
+        print("Step 2 complete. Trained models and feature list saved as joblib files.")
+    except Exception as e:
+        print(f"Error saving models: {e}")
